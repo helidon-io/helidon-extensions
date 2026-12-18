@@ -2,7 +2,9 @@
 
 ## Description
 
-Configuration for LangChain4j MCP (Model Context Protocol) clients
+Configuration for LangChain4j MCP (Model Context Protocol) clients.
+LangChain4j supplies the defaults for omitted client name, version, timeouts, reconnect interval,
+tool timeout message and logging options.
 
 ## Configuration options
 
@@ -16,6 +18,24 @@ Configuration for LangChain4j MCP (Model Context Protocol) clients
 </tr>
 </thead>
 <tbody>
+<tr>
+<td>
+<code>auto-<wbr>health-<wbr>check</code>
+</td>
+<td>
+<code>Boolean</code>
+</td>
+<td>Enable periodic health checks and reconnect on failure. Defaults to true.</td>
+</tr>
+<tr>
+<td>
+<code>web-<wbr>client</code>
+</td>
+<td>
+<code>WebClientConfig</code>
+</td>
+<td>Native Helidon WebClient configuration, including services, TLS and timeouts. Redirects are disabled by default. The client uses <code>web-client.connect-timeout</code> when set, otherwise <code>web-client.socket-options.connect-timeout</code>, falling back to 60 seconds. The WebClient read timeout defaults to 30 seconds in Helidon 27.0.2. Set <code>web-client.read-timeout</code> to a longer positive duration for streams with longer pauses between reads. The factory owns the WebClient created from this configuration.</td>
+</tr>
 <tr>
 <td>
 <code>ping-<wbr>timeout</code>
@@ -116,7 +136,7 @@ Configuration for LangChain4j MCP (Model Context Protocol) clients
 <td>
 <code>Tls</code>
 </td>
-<td>TLS configuration for the MCP server connection</td>
+<td>TLS configuration for the MCP server connection. When enabled, overrides web-client.tls.</td>
 </tr>
 <tr>
 <td>

@@ -235,6 +235,84 @@ langchain4j:
 ```
 <!--@mdc :: -->
 
+### MCP HTTP Clients
+
+Configured MCP clients use Helidon WebClient for Streamable HTTP connections.
+Use Helidon 27.0.2 or later to preserve the endpoint's encoded path and raw query.
+
+If you omit `protocol-version`, the client now starts with `server/discover`.
+If a legacy server silently ignores this request, the client can wait up to the
+initialization timeout (30 seconds by default) before falling back to
+`initialize`. Set `protocol-version: "2025-11-25"` on the MCP client
+to send `initialize` directly as before.
+
+For plain HTTP endpoints, the JDK client forwarded requests through the JVM's
+HTTP proxy. Helidon 27.0.2 uses `CONNECT` with that proxy. If the proxy rejects
+`CONNECT` to port 80, the connection fails before the client sends the MCP request.
+For an unauthenticated proxy, set `type: HTTP`, `host`, and `port` under
+`web-client.proxy` to use ordinary HTTP forwarding.
+
+Applications upgrading from the JDK transport that need HTTP/2 over TLS must add
+`io.helidon.webclient:helidon-webclient-http2`. For modular applications, declare
+`requires io.helidon.webclient.http2;` in `module-info.java`.
+Configure its native services, TLS and timeouts under the client's `web-client`
+node. MCP disables redirects by default. The client uses `web-client.connect-timeout`
+when set, otherwise `web-client.socket-options.connect-timeout`. If both are
+absent, the connect timeout is 60 seconds.
+HTTP/1.1 and HTTP/2 use the WebClient read timeout of 30 seconds in Helidon 27.0.2.
+For long-lived streams, set `web-client.read-timeout` to a positive duration
+longer than the longest expected pause between reads.
+The following configuration propagates the authenticated inbound bearer token and
+creates outbound tracing spans.
+
+```yaml [application.yaml]
+langchain4j:
+  mcp-clients:
+    tools:
+      uri: https://tools.example.com/mcp
+      auto-health-check: false
+      web-client:
+        services:
+          context:
+            records:
+              - header: Authorization
+                classifier: inboundAuthorization
+          tracing: {}
+```
+
+Add `io.helidon.webclient:helidon-webclient-context` for header propagation and
+`io.helidon.webclient:helidon-webclient-tracing` with your tracing provider for
+tracing. Configure the inbound server's `ContextFeature` with the same header
+and classifier, and its tracing observer as usual. The client uses native
+Helidon context and tracing services; no MCP header supplier is needed.
+The integration captures the caller's Helidon Context before MCP defers work
+for initialization or retries, preserving each caller's identity and trace.
+
+Existing MCP-level `tls` configuration remains supported and, when enabled,
+overrides `web-client.tls`. The service registry closes the MCP clients and HTTP
+resources it creates during shutdown. Applications using the HTTP adapter
+directly can supply an existing WebClient and retain ownership of it.
+
+Automatic health checks default to enabled at a 30-second interval. Set
+`auto-health-check: false` if maintenance requests cannot authenticate without
+the caller's context; this disables the periodic check and its reconnect attempt.
+
+With LangChain4j MCP 1.23.0-beta33, an HTTP 404 for an expired legacy session
+triggers a new handshake under the context used to initialize the client. If the
+original bearer token has expired, recovery can fail even when the current request
+carries a renewed token. Disabling automatic health checks does not change this
+request-triggered recovery.
+
+Configure static request headers under `web-client.default-headers`. If the
+context service supplies a value for the same header, that value takes precedence.
+For example, with the configuration above, adding a default `Authorization`
+header makes requests without a caller token use the configured credentials.
+
+Set connect and read timeouts under `web-client` and operation timeouts on the MCP client.
+
+The [HTTP client README](https://github.com/helidon-io/helidon-extensions/blob/main/extensions/langchain4j/modules/http-client/README.md)
+covers HTTP/2 configuration, direct adapter usage and the bearer/tracing integration test.
+
 ### Configuration Migration Guide
 
 > [!WARNING]

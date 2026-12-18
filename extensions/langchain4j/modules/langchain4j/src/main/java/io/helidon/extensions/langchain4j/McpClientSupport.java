@@ -16,11 +16,48 @@
 
 package io.helidon.extensions.langchain4j;
 
+import java.time.Duration;
+
 import io.helidon.builder.api.Prototype;
+import io.helidon.config.Config;
+import io.helidon.webclient.api.WebClientConfig;
+
+import dev.langchain4j.mcp.client.DefaultMcpClient;
 
 final class McpClientSupport {
 
     private McpClientSupport() {
+    }
+
+    static DefaultMcpClient.Builder clientBuilder(McpClientConfig config) {
+        var builder = new DefaultMcpClient.Builder().autoHealthCheck(config.autoHealthCheck());
+        config.key().ifPresent(builder::key);
+        config.clientVersion().ifPresent(builder::clientVersion);
+        config.clientName().ifPresent(builder::clientName);
+        config.protocolVersion().ifPresent(builder::protocolVersion);
+        config.toolExecutionTimeoutErrorMessage().ifPresent(builder::toolExecutionTimeoutErrorMessage);
+        config.initializationTimeout().ifPresent(builder::initializationTimeout);
+        config.toolExecutionTimeout().ifPresent(builder::toolExecutionTimeout);
+        config.pingTimeout().ifPresent(builder::pingTimeout);
+        config.promptsTimeout().ifPresent(builder::promptsTimeout);
+        config.reconnectInterval().ifPresent(builder::reconnectInterval);
+        config.resourcesTimeout().ifPresent(builder::resourcesTimeout);
+        return builder;
+    }
+
+    static WebClientConfig defaultWebClientConfig() {
+        return createWebClientConfig(Config.empty());
+    }
+
+    @Prototype.ConfigFactoryMethod("webClientConfig")
+    static WebClientConfig createWebClientConfig(Config config) {
+        var builder = WebClientConfig.builder()
+                .followRedirects(false)
+                .config(config);
+        if (builder.connectTimeout().isEmpty() && !config.get("socket-options.connect-timeout").exists()) {
+            builder.connectTimeout(Duration.ofSeconds(60));
+        }
+        return builder.buildPrototype();
     }
 
     static final class McpClientDecorator implements Prototype.BuilderDecorator<McpClientConfig.BuilderBase<?, ?>> {

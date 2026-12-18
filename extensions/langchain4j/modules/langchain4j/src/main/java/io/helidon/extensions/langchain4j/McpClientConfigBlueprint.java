@@ -23,12 +23,16 @@ import java.util.Optional;
 import io.helidon.builder.api.Option;
 import io.helidon.builder.api.Prototype;
 import io.helidon.common.tls.Tls;
+import io.helidon.webclient.api.WebClientConfig;
 
 /**
  * Configuration for LangChain4j MCP (Model Context Protocol) clients.
+ * LangChain4j supplies the defaults for omitted client name, version, timeouts, reconnect interval,
+ * tool timeout message and logging options.
  */
 @Prototype.Configured
 @Prototype.Blueprint(decorator = McpClientSupport.McpClientDecorator.class)
+@Prototype.CustomMethods(McpClientSupport.class)
 interface McpClientConfigBlueprint {
 
     /**
@@ -54,7 +58,8 @@ interface McpClientConfigBlueprint {
     URI uri();
 
     /**
-     * TLS configuration for the MCP server connection.
+     * TLS configuration for the MCP server connection. When enabled, this overrides
+     * the TLS configuration in {@link #webClientConfig()}.
      *
      * @return tls configuration
      */
@@ -62,9 +67,22 @@ interface McpClientConfigBlueprint {
     Optional<Tls> tls();
 
     /**
+     * Native WebClient configuration, including services for security, context propagation,
+     * and tracing. The factory owns the WebClient created from this configuration.
+     * Redirects are disabled by default. The client uses {@code web-client.connect-timeout} when set,
+     * otherwise {@code web-client.socket-options.connect-timeout}, falling back to 60 seconds.
+     * The WebClient read timeout defaults to 30 seconds in Helidon 27.0.2. Set {@code web-client.read-timeout}
+     * to a longer positive duration for streams with longer pauses between reads.
+     *
+     * @return configuration of the MCP HTTP client
+     */
+    @Option.Configured("web-client")
+    @Option.DefaultCode("McpClientSupport.defaultWebClientConfig()")
+    WebClientConfig webClientConfig();
+
+    /**
      * Sets the name that the client will use to identify itself to the
      * MCP server in the initialization message.
-     * Overwrites the default client name from langchain4j.
      *
      * @return client name
      */
@@ -74,7 +92,6 @@ interface McpClientConfigBlueprint {
     /**
      * Sets the version string that the client will use to identify
      * itself to the MCP server in the initialization message.
-     * Overwrites the default client version from langchain4j.
      *
      * @return client version
      */
@@ -82,9 +99,9 @@ interface McpClientConfigBlueprint {
     Optional<String> clientVersion();
 
     /**
-     * Sets a unique identifier for the client. If none is provided, a
-     * UUID will be automatically generated. This key is later used to identify the client
-     * in the service registry.
+     * Sets a unique identifier for the client. For a client created from configuration,
+     * the configuration entry name is used when no key is specified. Otherwise, LangChain4j
+     * generates a UUID when the key is absent. This key identifies the client in the service registry.
      *
      * @return client key
      */
@@ -93,7 +110,7 @@ interface McpClientConfigBlueprint {
 
     /**
      * Sets the protocol version that the client will advertise in the
-     * initialization message. Overwrites the default version from langchain4j.
+     * initialization message. When absent, LangChain4j detects the server protocol version.
      *
      * @return protocol version
      */
@@ -102,7 +119,6 @@ interface McpClientConfigBlueprint {
 
     /**
      * Sets the timeout for initializing the client.
-     * Overwrites the default timeout for initializing from langchain4j.
      *
      * @return initialization timeout
      */
@@ -113,7 +129,6 @@ interface McpClientConfigBlueprint {
      * Sets the timeout for tool execution.
      * This value applies to each tool execution individually.
      * A value of zero seconds means no timeout.
-     * Overwrites the default timeout for tool execution from langchain4j.
      *
      * @return tool execution timeout
      */
@@ -123,7 +138,6 @@ interface McpClientConfigBlueprint {
     /**
      * Sets the timeout for resource-related operations (listing resources as well as reading the contents of a resource).
      * A value of zero seconds means no timeout.
-     * Overwrites the default timeout for resource-related operations from langchain4j.
      *
      * @return resources timeout
      */
@@ -133,7 +147,6 @@ interface McpClientConfigBlueprint {
     /**
      * The timeout for prompt-related operations (listing prompts as well as rendering the contents of a prompt).
      * A value of zero seconds means no timeout.
-     * Overwrites the default timeout for prompt-related operations from langchain4j.
      *
      * @return prompts timeout
      */
@@ -142,7 +155,6 @@ interface McpClientConfigBlueprint {
 
     /**
      * The timeout to apply when waiting for a ping response.
-     * Overwrites the default timeout when waiting for a ping response from langchain4j.
      *
      * @return ping timeout
      */
@@ -151,7 +163,6 @@ interface McpClientConfigBlueprint {
 
     /**
      * The delay before attempting to reconnect after a failed connection.
-     * Overwrites the default reconnect interval from langchain4j.
      *
      * @return reconnect interval
      */
@@ -159,8 +170,16 @@ interface McpClientConfigBlueprint {
     Optional<Duration> reconnectInterval();
 
     /**
+     * Whether to run automatic health checks. Defaults to {@code true}.
+     *
+     * @return automatic health check setting
+     */
+    @Option.Configured
+    @Option.DefaultBoolean(true)
+    boolean autoHealthCheck();
+
+    /**
      * The error message to return when a tool execution times out.
-     * Overwrites the default error message from langchain4j.
      *
      * @return time out error message
      */
