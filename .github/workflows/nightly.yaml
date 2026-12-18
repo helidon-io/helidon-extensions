@@ -83,7 +83,7 @@ jobs:
           free-space: true
           run: |
             mvn --version
-            mvn ${MVN_ARGS} \
+            ${{ matrix.extension.id == 'messaging/aq' && 'etc/scripts/verify-aq.sh' || 'mvn' }} ${MVN_ARGS} \
               -f extensions/${{ matrix.extension.id }}/pom.xml \
               -Dorg.slf4j.simpleLogger.showThreadName=true \
               -Dsurefire.reportNameSuffix=latest-java \
