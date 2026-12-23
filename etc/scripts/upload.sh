@@ -42,6 +42,9 @@ $(basename "${0}") [OPTIONS] --directory=DIR CMD
   --extension=ID
       Set the extension id to use.
 
+  --name=NAME
+      Set the deployment and bundle name, defaulting to the extension id.
+
   --description=DESCRIPTION
         Set the staging repository description to use.
         %{version} can be used to substitute the release version.
@@ -73,6 +76,10 @@ while (( ${#} > 0 )); do
     ;;
   "--extension="*)
     EXTENSION=${1#*=}
+    shift
+    ;;
+  "--name="*)
+    DEPLOYMENT_NAME=${1#*=}
     shift
     ;;
   "--help")
@@ -186,7 +193,7 @@ upload_release() {
       exit 1
   fi
 
-  deployment_id="$(central_upload "${CENTRAL_URL}" "${STAGING_DIR}" "${EXTENSION}" "${version}")"
+  deployment_id="$(central_upload "${CENTRAL_URL}" "${STAGING_DIR}" "${DEPLOYMENT_NAME:-${EXTENSION}}" "${version}")"
   central_finish "${deployment_id}"
 }
 

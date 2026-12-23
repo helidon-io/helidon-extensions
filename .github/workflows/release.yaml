@@ -42,6 +42,7 @@ jobs:
       version: ${{ steps.create-tag.outputs.version }}
       tag: ${{ steps.create-tag.outputs.tag }}
       extension: ${{ steps.create-tag.outputs.extension }}
+      extensions: ${{ steps.create-tag.outputs.extensions }}
       artifact: ${{ steps.create-tag.outputs.artifact }}
       poms: ${{ steps.create-tag.outputs.poms }}
     steps:
@@ -56,11 +57,15 @@ jobs:
     uses: ./.github/workflows/validate.yaml
     with:
       ref: ${{ needs.create-tag.outputs.tag }}
+      extensions: ${{ needs.create-tag.outputs.extensions }}
   stage:
     needs: [ create-tag, validate ]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release
+    env:
+      RELEASE_EXTENSIONS: ${{ needs.create-tag.outputs.extensions }}
+      RELEASE_POMS: ${{ needs.create-tag.outputs.poms }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -77,7 +82,7 @@ jobs:
           artifact-path: staging
           run: |
             # stage changed poms
-            IFS=',' read -r -a poms <<< "${{ needs.create-tag.outputs.poms }}"
+            IFS=',' read -r -a poms <<< "${RELEASE_POMS}"
             for pom in "${poms[@]}"; do
               mvn ${MVN_ARGS} \
                 -f "${pom}" \
@@ -88,13 +93,16 @@ jobs:
                 deploy
             done
 
-            # stage extension
-            mvn ${MVN_ARGS} \
-              -f "extensions/${{ needs.create-tag.outputs.extension }}/pom.xml" \
-              -Prelease \
-              -DskipTests \
-              -DaltDeploymentRepository=":::file://${PWD}/staging" \
-              deploy
+            # stage extensions
+            IFS=',' read -r -a extensions <<< "${RELEASE_EXTENSIONS}"
+            for extension in "${extensions[@]}"; do
+              mvn ${MVN_ARGS} \
+                -f "extensions/${extension}/pom.xml" \
+                -Prelease \
+                -DskipTests \
+                -DaltDeploymentRepository=":::file://${PWD}/staging" \
+                deploy
+            done
   deploy:
     needs: [ create-tag, stage ]
     runs-on: ubuntu-24.04
@@ -117,4 +125,5 @@ jobs:
           etc/scripts/upload.sh upload_release \
             --dir="staging" \
             --extension="${{ needs.create-tag.outputs.extension }}" \
-            --description="Helidon Extensions ${{ needs.create-tag.outputs.extension }} v%{version}"
+            --name="${{ needs.create-tag.outputs.artifact }}" \
+            --description="Helidon Extensions ${{ needs.create-tag.outputs.extensions }} v%{version}"

@@ -1,0 +1,17 @@
+brotli
+crac
+eureka
+gson
+hashicorp-vault
+jackson/jackson-2
+jackson/jackson-3
+jakarta
+langchain4j
+messaging/jms
+messaging/jms-javax
+messaging/kafka
+messaging/pulsar
+neo4j
+oci-v3
+openapi-ui
+toml

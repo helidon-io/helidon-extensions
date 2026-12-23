@@ -22,6 +22,10 @@ on:
         description: Branch or tag ref used to resolve extensions when called as a reusable workflow.
         required: false
         type: string
+      extensions:
+        description: Comma-separated extension IDs to validate, overriding ref selection.
+        required: false
+        type: string
     outputs:
       snapshot-versions:
         description: Helidon SNAPSHOT versions selected for priming.
@@ -59,8 +63,11 @@ jobs:
           ref: ${{ inputs.ref }}
       - id: resolve
         shell: bash
+        env:
+          RELEASE_EXTENSIONS: ${{ inputs.extensions }}
         run: |
           etc/scripts/resolve.sh \
+            --extensions "${RELEASE_EXTENSIONS}" \
             --branch-name "${{ inputs.ref || github.ref_name }}" \
             --base-sha "${{ github.event.pull_request.base.sha || '' }}" \
             --source-sha "${{ github.event.pull_request.head.sha || '' }}" \

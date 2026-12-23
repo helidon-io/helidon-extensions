@@ -50,6 +50,7 @@ DESCRIPTION: Helidon Extensions Release Script
 USAGE:
 
 $(basename "${0}") update_version --extension=ID --version=V
+$(basename "${0}") update_version --extension-set=FILE --version=V
 $(basename "${0}") create_tag
 
   --version=V
@@ -57,6 +58,10 @@ $(basename "${0}") create_tag
 
   --extension=ID
         The directory under extensions, e.g. eureka or messaging/kafka.
+
+  --extension-set=FILE
+        Read extension IDs from FILE, one per line. Blank lines and # comments
+        are allowed. Relative paths are resolved from the current directory.
 
   --help
         Prints the usage and exits.
@@ -67,12 +72,12 @@ $(basename "${0}") create_tag
         Update the version in the workspace
 
     create_tag
-        Create and and push a release tag
+        Create and push a release tag. A sets/NAME/release-VERSION branch
+        selects extensions from etc/releases/NAME.txt, one ID per line.
 EOF
 }
 
 # parse command line args
-ARGS=( )
 while (( ${#} > 0 )); do
   case ${1} in
   "--version="*)
@@ -81,6 +86,10 @@ while (( ${#} > 0 )); do
     ;;
   "--extension="*)
     EXTENSION_ID=${1#*=}
+    shift
+    ;;
+  "--extension-set="*)
+    EXTENSION_SET=${1#*=}
     shift
     ;;
   "--help")
@@ -92,17 +101,42 @@ while (( ${#} > 0 )); do
     shift
     ;;
   *)
-    ARGS+=( "${1}" )
-    shift
+    echo "ERROR: unknown argument ${1}" >&2
+    usage >&2
+    exit 1
     ;;
   esac
 done
-readonly ARGS
 readonly COMMAND
 
 # copy stdout as fd 6 and redirect stdout to stderr
 # this allows us to use fd 6 for returning data
 exec 6>&1 1>&2
+
+load_extension_set() {
+  local release_file extensions
+  release_file="${1}"
+  if [ ! -f "${release_file}" ] ; then
+    echo "ERROR: missing release-set file ${release_file}" >&2
+    return 1
+  fi
+  extensions=$(awk '
+    { sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+    NF { printf "%s%s", separator, $0; separator="," }
+  ' "${release_file}") || return 1
+  if [ -z "${extensions}" ] ; then
+    echo "ERROR: release set ${release_file} is empty" >&2
+    return 1
+  fi
+  "${WS_DIR}/etc/scripts/resolve.sh" --extensions "${extensions}" > /dev/null || return 1
+  printf '%s\n' "${extensions}"
+}
+
+if [ "${EXTENSION_SET+x}" = x ] && [ "${EXTENSION_ID+x}" = x ] ; then
+  echo "ERROR: use either --extension or --extension-set" >&2
+  exit 1
+fi
+EXTENSIONS=""
 
 case ${COMMAND} in
 "update_version")
@@ -110,17 +144,27 @@ case ${COMMAND} in
     echo "ERROR: version required" >&2
     usage
     exit 1
-  elif [ -z "${EXTENSION_ID:-}" ] ; then
-    echo "ERROR: extension required" >&2
+  fi
+  if [ "${EXTENSION_SET+x}" = x ] ; then
+    EXTENSIONS=$(load_extension_set "${EXTENSION_SET}")
+  elif [ -n "${EXTENSION_ID:-}" ] ; then
+    if [[ "${EXTENSION_ID}" == *,* ]] ; then
+      echo "ERROR: --extension requires a single extension ID" >&2
+      exit 1
+    fi
+    EXTENSIONS="${EXTENSION_ID}"
+    "${WS_DIR}/etc/scripts/resolve.sh" --extensions "${EXTENSIONS}" > /dev/null
+  else
+    echo "ERROR: --extension or --extension-set required" >&2
     usage
-    exit 1
-  elif [ ! -f "${WS_DIR}/extensions/${EXTENSION_ID}/bom/pom.xml" ] ; then
-    echo "ERROR: unknown extension id ${EXTENSION_ID}" >&2
     exit 1
   fi
   ;;
 "create_tag")
-  # no-op
+  if [ "${EXTENSION_SET+x}" = x ] || [ "${EXTENSION_ID+x}" = x ] ; then
+    echo "ERROR: create_tag selects extensions from the release branch" >&2
+    exit 1
+  fi
   ;;
 "")
   echo "ERROR: no command provided" >&2
@@ -274,13 +318,16 @@ set_property() {
 }
 
 # arg1: pom file
-# arg2: module
-set_module() {
+# arg2: comma-separated modules
+set_modules() {
   echo "Updating modules ${1}" >&2
-  awk -v module="${2}" '
+  awk -v modules="${2}" '
     /<modules>/ {
       print
-      print "        <module>" module "</module>"
+      count = split(modules, selected, ",")
+      for (module_index = 1; module_index <= count; module_index++) {
+        print "        <module>" selected[module_index] "</module>"
+      }
       in_modules = 1
       next
     }
@@ -366,10 +413,8 @@ resolve_pom_release_version() {
   echo "${resolved_version} ${changed}"
 }
 
-# arg1: extension_id
 update_parents() {
-  local poms extension
-  extension="${1}"
+  local poms
 
   # update parent and project poms
   for i in "parent/pom.xml" "pom.xml"; do
@@ -441,40 +486,79 @@ update_version(){
     "extensions/${extension}/*/pom.xml")
 }
 
+update_versions() {
+  local extension selected
+  IFS=',' read -r -a selected <<< "${EXTENSIONS}"
+  for extension in "${selected[@]}"; do
+    update_version "${VERSION}" "${extension}"
+  done
+}
+
 create_tag() {
-  local extension git_branch poms tag_name
+  local extension git_branch poms tag_name selected version extension_version release_id
+  local branch_name release_name release_file expected_version
 
-  # Resolve extension from the current branch name
-  extension="$(resolve_extension)"
+  # Select a release set or individual extension from the current branch.
+  branch_name="$(git -C "${WS_DIR}" branch --show-current)"
+  if [[ "${branch_name}" == sets/*/release-* ]] ; then
+    release_name="${branch_name#sets/}"
+    release_name="${release_name%/release-*}"
+    if [[ ! "${release_name}" =~ ^[a-zA-Z0-9_-]+$ ]] ; then
+      echo "ERROR: invalid release-set name ${release_name}" >&2
+      exit 1
+    fi
+    release_file="${WS_DIR}/etc/releases/${release_name}.txt"
+    EXTENSIONS=$(load_extension_set "${release_file}")
+    release_id="sets/${release_name}"
+    expected_version="${branch_name##*/release-}"
+  else
+    EXTENSIONS="$(resolve_extension)"
+    release_id="${EXTENSIONS}"
+  fi
+  IFS=',' read -r -a selected <<< "${EXTENSIONS}"
 
-  # Read version from extension pom
-  read -r _ _ version < <(gav "${WS_DIR}/extensions/${extension}/pom.xml")
+  # Resolve a common release version from the selected POMs.
+  for extension in "${selected[@]}"; do
+    read -r _ _ extension_version < <(gav "${WS_DIR}/extensions/${extension}/pom.xml")
+    extension_version=${extension_version%-SNAPSHOT}
+    if [ -n "${version}" ] && [ "${version}" != "${extension_version}" ] ; then
+      echo "ERROR: all selected extensions must share a release version (${extension}: ${extension_version}, expected ${version})" >&2
+      exit 1
+    fi
+    version="${extension_version}"
+  done
+  # For release sets, require the version to match the input branch suffix.
+  if [ -n "${expected_version}" ] && [ "${version}" != "${expected_version}" ] ; then
+    echo "ERROR: release-set version ${version} does not match branch version ${expected_version}" >&2
+    exit 1
+  fi
 
-  # Strip qualifier
-  version=${version%-SNAPSHOT}
+  # Name the local working branch and release tag.
+  git_branch="release/${release_id}/${version}"
+  tag_name="${release_id}/${version}"
+  git check-ref-format "refs/tags/${tag_name}"
 
-  git_branch="release/${extension}/${version}"
-  tag_name="${extension}/${version}"
-
-  # Use a separate branch
+  # Recreate the working branch without changing the input branch.
   git branch -D "${git_branch}" > /dev/null 2>&1 || true
   git checkout -b "${git_branch}"
 
-  # Update parent poms
-  poms=$(update_parents "${extension}")
+  # Resolve shared parent versions once and collect POMs needing release.
+  poms=$(update_parents)
 
-  # Invoke update_version
-  update_version "${version}" "${extension}"
+  # Apply the release version to every selected extension.
+  for extension in "${selected[@]}"; do
+    update_version "${version}" "${extension}"
+  done
 
-  # Update extension reactor to a single module
-  set_module "${WS_DIR}/extensions/pom.xml" "${extension}"
+  # Restrict the extension reactor to the release selection.
+  set_modules "${WS_DIR}/extensions/pom.xml" "${EXTENSIONS}"
 
   # Git user info
   git config user.email || git config --global user.email "info@helidon.io"
   git config user.name || git config --global user.name "Helidon Robot"
 
   # Commit version changes
-  git commit -a -m "Release ${extension} ${version}"
+  git commit -a -m "Release ${release_id} ${version}"
 
   # Create and push a git tag
   git tag -f "${tag_name}"
@@ -483,10 +567,15 @@ create_tag() {
   # GitHub action outputs
   echo "version=${version}" >&6
   echo "tag=${tag_name}" >&6
-  echo "extension=${extension}" >&6
-  echo "artifact=${extension//\//-}" >&6
+  echo "extension=${selected[0]}" >&6
+  echo "extensions=${EXTENSIONS}" >&6
+  echo "artifact=${release_id//\//-}" >&6
   echo "poms=${poms}" >&6
 }
 
 # Invoke command
-${COMMAND}
+if [ "${COMMAND}" = update_version ] ; then
+  update_versions
+else
+  ${COMMAND}
+fi
