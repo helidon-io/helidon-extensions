@@ -51,6 +51,10 @@ OPTIONS:
         <extension>/... select that extension. A group prefix selects its
         extensions, otherwise all extensions are selected.
 
+  --extensions IDS
+        Select comma-separated extension IDs explicitly, overriding branch
+        and pull-request selection. Unknown and duplicate IDs are rejected.
+
   --base-sha SHA
         Base revision for pull-request style selection.
 
@@ -278,6 +282,7 @@ versions_json() {
 BRANCH_NAME=""
 BASE_SHA=""
 SOURCE_SHA=""
+REQUESTED_EXTENSIONS=""
 
 while [ "${#}" -gt 0 ]; do
   case "${1}" in
@@ -290,6 +295,15 @@ while [ "${#}" -gt 0 ]; do
       BRANCH_NAME="${1}"
     else
       usage_error "Missing value for --branch-name."
+    fi
+    shift
+    ;;
+  --extensions)
+    shift
+    if [ "${#}" -gt 0 ] ; then
+      REQUESTED_EXTENSIONS="${1}"
+    else
+      usage_error "Missing value for --extensions."
     fi
     shift
     ;;
@@ -327,7 +341,21 @@ fi
 
 discover_extensions
 
-if [ -n "${BASE_SHA}" ] ; then
+if [ -n "${REQUESTED_EXTENSIONS}" ] ; then
+  if [[ ! "${REQUESTED_EXTENSIONS}" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)?(,[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)?)*$ ]] ; then
+    usage_error "Invalid extension list: ${REQUESTED_EXTENSIONS}"
+  fi
+  IFS=',' read -r -a requested_ids <<< "${REQUESTED_EXTENSIONS}"
+  checked_ids=()
+  for ext_id in "${requested_ids[@]}"; do
+    contains_value "${ext_id}" "${EXTENSION_IDS[@]}" || usage_error "Unknown extension: ${ext_id}"
+    if contains_value "${ext_id}" "${checked_ids[@]}" ; then
+      usage_error "Duplicate extension: ${ext_id}"
+    fi
+    checked_ids+=("${ext_id}")
+  done
+  select_extensions_by_ids "${requested_ids[@]}"
+elif [ -n "${BASE_SHA}" ] ; then
   select_pull_request_extensions "${BASE_SHA}" "${SOURCE_SHA}"
 elif [ -n "${BRANCH_NAME}" ] ; then
   select_branch_extensions "${BRANCH_NAME}"
